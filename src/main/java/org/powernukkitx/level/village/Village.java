@@ -33,7 +33,7 @@ public final class Village {
     public void setInfo(VillageInfo info) { this.info = info; }
     public void setRaid(@Nullable VillageRaid raid) { this.raid = raid; }
     public long population() {
-        return dwellers.dwellers().stream().flatMap(dweller -> dweller.actors().stream()).count();
+        return dwellers.dwellers().stream().mapToLong(dweller -> dweller.actors().size()).sum();
     }
 
     public long houseCount() {
