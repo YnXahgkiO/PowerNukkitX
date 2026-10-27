@@ -675,7 +675,8 @@ public class LevelDBProvider implements LevelProvider {
 
                 // Write biomes
                 final var biomeSections = unsafeChunk.getBiomeSections();
-                for (int i = 0; i < total; i++) {
+                final int biomeSectionCount = unsafeChunk.getDimensionData().getChunkSectionCount();
+                for (int i = 0; i < biomeSectionCount; i++) {
                     biomeSections[i].writeToNetwork(byteBuf, Integer::intValue, i == 0 ? null : biomeSections[i - 1]);
                 }
 
