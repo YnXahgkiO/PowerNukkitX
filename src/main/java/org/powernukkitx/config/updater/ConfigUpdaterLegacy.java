@@ -119,7 +119,6 @@ public class ConfigUpdaterLegacy implements ConfigUpdater.Updater {
                 .compressionBufferSize(netOld.compressionBufferSize())
                 .maxDecompressSize(netOld.maxDecompressSize())
                 .queryPlugins(baseOld.queryPlugins());
-
         PerformanceSettings perf = settings.performanceSettings();
         LegacyServerSettings.FreezeArraySettings perfOld = legacyNukkit.freezeArraySettings();
         perf.asyncWorkers(baseOld.asyncWorkers())

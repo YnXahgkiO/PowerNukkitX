@@ -3,6 +3,8 @@ package org.powernukkitx.network.nethernet;
 import io.netty.channel.Channel;
 import org.cloudburstmc.protocol.bedrock.BedrockPeer;
 import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
+import org.powernukkitx.network.FlushablePeer;
+import org.powernukkitx.network.HoldableServerSession;
 import org.cloudburstmc.protocol.bedrock.PacketDirection;
 import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
@@ -10,7 +12,6 @@ import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec;
 import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec_v3;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockChannelInitializer;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockServerInitializer;
-import org.powernukkitx.network.HoldableServerSession;
 import org.jetbrains.annotations.Nullable;
 import org.powernukkitx.network.NetworkConstants;
 
@@ -76,12 +77,13 @@ public abstract class NetherNetServerInitializer extends BedrockServerInitialize
             channel.pipeline().addBefore(BedrockPeer.NAME, GameOutcomeReporter.HANDLER_NAME,
                 this.outcomes.observer(protocol -> protocol == NetworkConstants.CODEC.getProtocolVersion()));
         }
+        channel.pipeline().addLast(MalformedPacketGuard.NAME, new MalformedPacketGuard());
     }
 
     @Override
     protected BedrockPeer createPeer(Channel channel) {
         final int rakVersion = this.codecVersion;
-        return new BedrockPeer(channel, this::createSession) {
+        return new FlushablePeer(channel, this::createSession) {
             @Override
             public int getRakVersion() {
                 return rakVersion;

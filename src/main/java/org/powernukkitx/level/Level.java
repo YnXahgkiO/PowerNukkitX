@@ -445,6 +445,7 @@ public class Level implements Metadatable, LiquidUpdateAccess {
     private final Long2IntMap chunkTickList = new Long2IntOpenHashMap();
     private final CircuitSystem circuitSystem = new CircuitSystem();
     private final LongSet legacyStateChunks = new LongOpenHashSet();
+    private final LongSet legacyStateRetries = new LongOpenHashSet();
     private final VibrationManager vibrationManager = new SimpleVibrationManager(this);
     private final VillageManager villageManager = new VillageManager(this);
     @Getter
@@ -487,7 +488,7 @@ public class Level implements Metadatable, LiquidUpdateAccess {
     private final Class<? extends Generator> generatorClass;
     private BiomePicker biomePicker;
     private ObjectHolder generatorObjectHolder;
-    private int updateLCG = ThreadLocalRandom.current().nextInt();
+    private int randomTickState = ThreadLocalRandom.current().nextInt();
     private int tickRate;
     private long levelCurrentTick = 0;
     private long tickTime = System.currentTimeMillis();
@@ -666,6 +667,9 @@ public class Level implements Metadatable, LiquidUpdateAccess {
                     try {
                         if (!this.players.isEmpty() || this.hasTickingAreas()) {
                             this.doTick(loop);
+                            for (Player player : this.players.values()) {
+                                player.flushOutbound();
+                            }
                         } else {
                             this.scheduler.mainThreadHeartbeat(loop.getTick());
                         }
@@ -1831,10 +1835,23 @@ public class Level implements Metadatable, LiquidUpdateAccess {
             this.cancelUnloadChunkRequest(hash);
         }
 
-        reacquireChunkView(hash);
+        acquireChunkView(hash);
     }
 
+    /**
+     * Re-acquires a chunk the view already retains. A loaded chunk that finished generating and is
+     * available has nothing left to restore, so it is skipped: the view keeps it loaded, and its
+     * neighbours are re-evaluated whenever one of them advances.
+     */
     void reacquireChunkView(long hash) {
+        if (this.getPhysicalChunkIfLoaded(getHashX(hash), getHashZ(hash)) instanceof Chunk chunk
+                && !chunk.isDiscarded() && chunk.isGenerationComplete() && chunk.isAvailable()) {
+            return;
+        }
+        acquireChunkView(hash);
+    }
+
+    private void acquireChunkView(long hash) {
         int chunkX = getHashX(hash);
         int chunkZ = getHashZ(hash);
         IChunk acquired = this.requireProvider().acquireChunk(chunkX, chunkZ);
@@ -2188,7 +2205,7 @@ public class Level implements Metadatable, LiquidUpdateAccess {
             if (!this.updateEntities.isEmpty()) {
                 // skip unless previous tick's serial loop saw entity implementing EntityAsyncPrepare
                 if (this.hasAsyncPrepareEntities) {
-                    CompletableFuture.runAsync(() -> updateEntities.keySet()
+                    updateEntities.keySet()
                         .longParallelStream().forEach(id -> {
                             Entity entity = this.updateEntities.get(id);
                             if (entity != null && entity.isAlive() && entity.isInitialized() && entity instanceof EntityAsyncPrepare entityAsyncPrepare) {
@@ -2197,7 +2214,7 @@ public class Level implements Metadatable, LiquidUpdateAccess {
                                 } catch (Exception e) {
                                 }
                             }
-                        }), this.scheduler.getAsyncTaskThreadPool()).join();
+                        });
                 }
                 boolean seenAsyncPrepare = false;
                 var entityIterator = this.updateEntities.fastKeyIterator();
@@ -2517,11 +2534,11 @@ public class Level implements Metadatable, LiquidUpdateAccess {
     private void performThunder(long index, IChunk chunk) {
         if (areNeighboringChunksLoaded(index)) return;
         if (ThreadLocalRandom.current().nextInt(100000) == 0) {
-            int LCG = this.getUpdateLCG() >> 2;
+            int bits = this.getRandomTickState() >> 2;
 
             int chunkX = chunk.getX() * 16;
             int chunkZ = chunk.getZ() * 16;
-            Vector3 vector = this.adjustPosToNearbyEntity(new Vector3(chunkX + (LCG & 0xf), 0, chunkZ + (LCG >> 8 & 0xf)));
+            Vector3 vector = this.adjustPosToNearbyEntity(new Vector3(chunkX + (bits & 0xf), 0, chunkZ + (bits >> 8 & 0xf)));
 
             int biome = this.getBiomeId(vector.getFloorX(), 70, vector.getFloorZ());
             if (Registries.BIOME.get(biome).second().getDownfall() <= 0) {
@@ -3077,10 +3094,10 @@ public class Level implements Metadatable, LiquidUpdateAccess {
                 continue;
             }
             for (int i = 0; i < tickSpeed; ++i) {
-                int lcg = this.getUpdateLCG();
-                int x = lcg & 0x0f;
-                int y = lcg >>> 8 & 0x0f;
-                int z = lcg >>> 16 & 0x0f;
+                int bits = this.getRandomTickState();
+                int x = bits & 0x0f;
+                int y = bits >>> 8 & 0x0f;
+                int z = bits >>> 16 & 0x0f;
                 BlockState state = section.getBlockState(x, y, z);
                 if (state != null && randomTickBlocks.contains(state.getIdentifier())) {
                     if (Block.isTickingDisabled(this, state.getIdentifier())) {
@@ -4453,12 +4470,19 @@ public class Level implements Metadatable, LiquidUpdateAccess {
      */
     private void deriveLegacyChunkStates() {
         final long[] pending;
+        final long[] retries;
         synchronized (this.legacyStateChunks) {
-            if (this.legacyStateChunks.isEmpty()) {
+            if (this.legacyStateChunks.isEmpty() && this.legacyStateRetries.isEmpty()) {
                 return;
             }
             pending = this.legacyStateChunks.toLongArray();
+            retries = this.legacyStateRetries.toLongArray();
             this.legacyStateChunks.clear();
+            this.legacyStateRetries.clear();
+        }
+
+        for (long hash : retries) {
+            this.deriveChunkStates(getHashX(hash), getHashZ(hash));
         }
 
         for (long hash : pending) {
@@ -4478,8 +4502,23 @@ public class Level implements Metadatable, LiquidUpdateAccess {
         if (provider == null) {
             return;
         }
-        final IChunk chunk = provider.getLoadedChunk(chunkHash(chunkX, chunkZ));
-        if (chunk == null || !chunk.hasLegacyStates()) {
+        final long hash = chunkHash(chunkX, chunkZ);
+        final IChunk chunk = provider.getLoadedChunk(hash);
+        if (chunk == null) {
+            return;
+        }
+        if (chunk instanceof Chunk generated) {
+            final Boolean legacy = generated.tryHasLegacyStates();
+            if (legacy == null) {
+                synchronized (this.legacyStateChunks) {
+                    this.legacyStateRetries.add(hash);
+                }
+                return;
+            }
+            if (!legacy) {
+                return;
+            }
+        } else if (!chunk.hasLegacyStates()) {
             return;
         }
         // blocks on the chunk edge derive their state from the chunk next to it, so the chunk is
@@ -5038,21 +5077,9 @@ public class Level implements Metadatable, LiquidUpdateAccess {
     private Item placeBlock(Item item, BlockFace face, float fx, float fy, float fz, Player player, boolean playSound, Block block, Block target) {
         final Block hand = beforePlaceBlock(item, face, block, target);
         if (hand == null) return null;
-        if (!hand.canPassThrough() && hand.getBoundingBox() != null) {
-            int realCount = 0;
-            Entity[] entities = this.getCollidingEntities(hand.getBoundingBox());
-            for (Entity e : entities) {
-                if (e instanceof EntityProjectile || e instanceof EntityItem || e instanceof EntityXpOrb || e instanceof EntityAreaEffectCloud ||
-                        e instanceof EntityFireworksRocket || e instanceof EntityPainting || e == player ||
-                        (e instanceof Player p && p.isSpectator()) || !e.isCollisionEnabled()) {
-                    continue;
-                }
-                ++realCount;
-            }
-            if (realCount > 0) {
-                // Entity in block
-                return null;
-            }
+        if (!(hand instanceof BlockSlab) && !hand.canPassThrough() && hand.getBoundingBox() != null
+                && this.isBlockPlacementObstructed(hand.getBoundingBox(), player)) {
+            return null;
         }
 
         if (player != null) {
@@ -5533,6 +5560,27 @@ public class Level implements Metadatable, LiquidUpdateAccess {
         }
 
         return getEntitiesFromBuffer(index, overflow);
+    }
+
+    /**
+     * Checks whether an entity stands in the way of a block placed in the given box. Projectiles,
+     * dropped items, experience orbs, area effect clouds, fireworks, paintings, entities without
+     * collision and the placing player never block a placement.
+     *
+     * @param bb     the box the placed block would fill
+     * @param player the player placing the block, or {@code null} when no player is involved
+     * @return {@code true} when at least one entity blocks the placement
+     */
+    public boolean isBlockPlacementObstructed(AxisAlignedBB bb, @Nullable Player player) {
+        for (Entity e : this.getCollidingEntities(bb)) {
+            if (e instanceof EntityProjectile || e instanceof EntityItem || e instanceof EntityXpOrb || e instanceof EntityAreaEffectCloud ||
+                    e instanceof EntityFireworksRocket || e instanceof EntityPainting || e == player ||
+                    !e.isCollisionEnabled()) {
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -7148,16 +7196,11 @@ public class Level implements Metadatable, LiquidUpdateAccess {
     public boolean standable(Vector3 vec, boolean allowWaterUnder, boolean loadChunks) {
         Position pos = Position.fromObject(vec, this);
         Block blockUnder = pos.add(0, -1, 0).getLevelBlock(0, loadChunks);
+        if (blockUnder.canPassThrough() && !(allowWaterUnder && blockUnder instanceof BlockFlowingWater)) return false;
         Block block = pos.getLevelBlock(0, loadChunks);
+        if (!block.isAir() && !block.canPassThrough()) return false;
         Block blockUpper = pos.add(0, 1, 0).getLevelBlock(0, loadChunks);
-        if (!allowWaterUnder)
-            return !blockUnder.canPassThrough()
-                    && (block.isAir() || block.canPassThrough())
-                    && (blockUpper.isAir() || blockUpper.canPassThrough());
-        else
-            return (!blockUnder.canPassThrough() || blockUnder instanceof BlockFlowingWater)
-                    && (block.isAir() || block.canPassThrough())
-                    && (blockUpper.isAir() || blockUpper.canPassThrough());
+        return blockUpper.isAir() || blockUpper.canPassThrough();
     }
 
     public boolean isTicked() {
@@ -7335,7 +7378,10 @@ public class Level implements Metadatable, LiquidUpdateAccess {
     @ApiStatus.Internal
     public boolean prepareChunkLightingForSend(int chunkX, int chunkZ, boolean force) {
         IChunk loadedChunk = getChunkIfLoaded(chunkX, chunkZ);
-        if (loadedChunk instanceof Chunk chunk && chunk.isGenerationComplete() && chunk.isLightingReady()) return true;
+        if (loadedChunk instanceof Chunk chunk) {
+            if (chunk.isGenerationComplete() && chunk.isLightingReady()) return true;
+            if (!force && !chunk.claimViewRequest(this.getTick())) return false;
+        }
 
         chunkGenerationManager.requestView(chunkX, chunkZ);
         return false;
@@ -7959,8 +8005,16 @@ public class Level implements Metadatable, LiquidUpdateAccess {
         return true;
     }
 
-    public int getUpdateLCG() {
-        return (this.updateLCG = (this.updateLCG * 3) ^ LCG_CONSTANT);
+    public int getRandomTickState() {
+        int value = (this.randomTickState += 0x9E3779B9);
+
+        value ^= value >>> 16;
+        value *= 0x85EBCA6B;
+        value ^= value >>> 13;
+        value *= 0xC2B2AE35;
+        value ^= value >>> 16;
+
+        return value;
     }
 
     public boolean createPortal(Block target) {
