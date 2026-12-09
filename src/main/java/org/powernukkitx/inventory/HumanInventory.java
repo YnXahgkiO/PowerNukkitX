@@ -783,10 +783,10 @@ public class HumanInventory extends BaseInventory {
 
     @Override
     public void sendContents(Player... players) {
-        InventoryContentPacket inventoryContentPacket = new InventoryContentPacket();
+        List<ItemData> slots = new ArrayList<>();
         int inventoryAndHotBarSize = this.getSize() - 4;
         for (int i = 0; i < inventoryAndHotBarSize; ++i) {
-            inventoryContentPacket.getSlots().add(this.getUnclonedItem(i).toNetwork());
+            slots.add(this.getUnclonedItem(i).toNetwork());
         }
 
         for (Player player : players) {
@@ -795,13 +795,17 @@ public class HumanInventory extends BaseInventory {
                 if (this.getHolder() != player) this.close(player);
                 continue;
             }
+            InventoryContentPacket inventoryContentPacket = new InventoryContentPacket();
+            inventoryContentPacket.getSlots().addAll(slots);
             inventoryContentPacket.setContainerId(id);
-            inventoryContentPacket.setFullContainerName(
-                    new FullContainerName(
-                            this.getContainerEnumName(id),
-                            null
-                    )
-            );
+            if (this.getHolder() != player) {
+                inventoryContentPacket.setFullContainerName(
+                        new FullContainerName(
+                                this.getContainerEnumName(id),
+                                null
+                        )
+                );
+            }
             player.sendPacket(inventoryContentPacket);
         }
     }

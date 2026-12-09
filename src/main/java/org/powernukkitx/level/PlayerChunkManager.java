@@ -7,7 +7,6 @@ import org.powernukkitx.event.player.PlayerChunkRequestEvent;
 import org.powernukkitx.event.player.PlayerPreChunkRequestEvent;
 import org.powernukkitx.level.format.Chunk;
 import org.powernukkitx.level.format.IChunk;
-import org.powernukkitx.level.format.leveldb.LevelDBProvider;
 import org.powernukkitx.network.process.cache.ClientBlobCacheManager;
 
 import org.cloudburstmc.math.vector.Vector2i;
@@ -117,6 +116,32 @@ public final class PlayerChunkManager {
         sendPublisherUpdate();
         loadQueuedChunks(true);
         sendChunk();
+    }
+
+    @ApiStatus.Internal
+    public synchronized void handleLevelChange(Level oldLevel) {
+        chunkSendQueue.clear();
+        chunkLoadingQueue.clear();
+        chunkReadyToSend.clear();
+        inRadiusChunks.clear();
+        pendingChunks.clear();
+        inFlightChunks.clear();
+        serverBuiltChunks.clear();
+
+        LongIterator iterator = serverViewChunks.longIterator();
+        while (iterator.hasNext()) {
+            oldLevel.releaseChunkView(iterator.nextLong());
+        }
+        serverViewChunks.clear();
+        serverViewScratch.clear();
+        lastServerViewChunkX = Integer.MIN_VALUE;
+        lastServerViewChunkZ = Integer.MIN_VALUE;
+        lastServerViewDistance = -1;
+
+        lastRegionUpdateX = Integer.MIN_VALUE;
+        lastRegionUpdateY = Integer.MIN_VALUE;
+        lastRegionUpdateZ = Integer.MIN_VALUE;
+        lastRegionViewDistance = -1;
     }
 
     public synchronized void tick() {
@@ -290,7 +315,7 @@ public final class PlayerChunkManager {
         inRadiusChunks.clear();
         for (int rx = -viewDistance; rx <= viewDistance; rx++) {
             for (int rz = -viewDistance; rz <= viewDistance; rz++) {
-                if (!isInChunkViewRadius(rx, rz, viewDistance)) continue;
+                if (rx * rx + rz * rz > viewDistance * viewDistance) continue;
                 inRadiusChunks.add(Level.chunkHash(loaderChunkX + rx, loaderChunkZ + rz));
             }
         }
@@ -552,9 +577,7 @@ public final class PlayerChunkManager {
     }
 
     private boolean isCacheTransferBlocked() {
-        if (!(player.getLevel().getProvider() instanceof LevelDBProvider)) return false;
-        if (player.getClientChainData() == null
-                || !player.getClientChainData().isCompatibleWithClientSideChunkGen()) return false;
+        if (!player.getLevel().usesSubChunkRequests(player)) return false;
         if (!ClientBlobCacheManager.isEnabled(player.getSession())) return false;
 
         return ClientBlobCacheManager.getActiveTransferCount(player.getSession())

@@ -51,6 +51,7 @@ import java.util.stream.Stream;
 public final class MigrationService {
     private static final String MIGRATION_SIGNATURE_KEY = "migrationSignature";
     private static final String DIMENSION_MIGRATION_SIGNATURE_KEY_PREFIX = "migrationSignatureDimension_";
+    private static final String CHUNK_RESCAN_SIGNATURE_KEY = LevelDBMigrationVersionStore.CHUNK_RESCAN_SIGNATURE_KEY;
 
     private final MigrationContext context;
 
@@ -230,7 +231,12 @@ public final class MigrationService {
                 WorldStorageMigrationExecutor worldStorage = new WorldStorageMigrationExecutor(storage, worldPath, expectedDimensions);
                 MigrationVersion currentWorldStorageVersion = worldStorage.getCurrentVersion(this);
 
+                boolean chunksRescanned = globalMarker != null
+                        && !Boolean.getBoolean("pnx.migration.rescan")
+                        && dimensionMigrationSignature.equals(globalMarker.getString(CHUNK_RESCAN_SIGNATURE_KEY));
+
                 if (globalMarker != null
+                        && chunksRescanned
                         && worldMigrationSignature.equals(globalMarker.getString(MIGRATION_SIGNATURE_KEY))
                         && getLatestVersion(MigrationFormat.WORLD_STORAGE).equals(currentWorldStorageVersion)) {
                     return migrateBdsGlobalStorage(
@@ -265,7 +271,7 @@ public final class MigrationService {
                     LevelConfig.GeneratorConfig generatorConfig = entry.getValue();
                     String dimensionSignatureKey = getDimensionMigrationSignatureKey(dimensionId);
 
-                    if (dimensionMigrationSignature.equals(globalMarker.getString(dimensionSignatureKey))) {
+                    if (chunksRescanned && dimensionMigrationSignature.equals(globalMarker.getString(dimensionSignatureKey))) {
                         continue;
                     }
 
@@ -319,6 +325,7 @@ public final class MigrationService {
                         uniqueIdAssigner
                 );
 
+                globalMarker.putString(CHUNK_RESCAN_SIGNATURE_KEY, dimensionMigrationSignature);
                 globalMarker.putString(MIGRATION_SIGNATURE_KEY, worldMigrationSignature);
 
                 try {
@@ -492,6 +499,10 @@ public final class MigrationService {
             extraData = new CompoundTag();
         }
 
+        if (pnxManagedStorage && savedByLegacyPnx(db, chunkX, chunkZ, dimensionData)) {
+            LevelDBMigrationVersionStore.clearCurrentVersions(extraData);
+        }
+
         MigrationVersion chunkVersion = LevelDBMigrationVersionStore.getCurrentVersion(extraData, MigrationFormat.CHUNK);
         MigrationVersion blockEntityVersion = LevelDBMigrationVersionStore.getCurrentVersion(extraData, MigrationFormat.BLOCK_ENTITY);
         MigrationVersion actorVersion = LevelDBMigrationVersionStore.getCurrentVersion(extraData, MigrationFormat.ACTOR);
@@ -583,6 +594,14 @@ public final class MigrationService {
         }
 
         return MigrationResult.MIGRATED;
+    }
+
+    private static boolean savedByLegacyPnx(DB db, int chunkX, int chunkZ, DimensionData dimensionData) {
+        byte[] versionValue = db.get(LevelDBKeyUtil.VERSION.getKey(chunkX, chunkZ, dimensionData));
+        if (versionValue == null) {
+            versionValue = db.get(LevelDBKeyUtil.LEGACY_VERSION.getKey(chunkX, chunkZ, dimensionData));
+        }
+        return versionValue != null && versionValue.length > 0 && (versionValue[0] & 0xff) < (IChunk.VERSION & 0xff);
     }
 
     private static LevelProvider createMigrationProvider(Path worldPath, LevelConfig.GeneratorConfig generatorConfig) {

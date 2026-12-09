@@ -3248,7 +3248,15 @@ public class Player extends EntityHuman implements CommandSender, ChunkLoader, I
     }
 
     public void sendChunk(int x, int z, BedrockPacket packet) {
+        this.sendChunk(null, x, z, packet);
+    }
+
+    public void sendChunk(Level source, int x, int z, BedrockPacket packet) {
         if (!this.isConnected()) {
+            return;
+        }
+
+        if (source != null && source != this.level) {
             return;
         }
 
@@ -6662,7 +6670,9 @@ public class Player extends EntityHuman implements CommandSender, ChunkLoader, I
 
         synchronized (playerChunkManager) {
             playerChunkManager.getUsedChunks().clear();
+            playerChunkManager.handleLevelChange(oldLevel);
         }
+        oldLevel.cancelChunkRequests(this);
 
         Arrays.stream(oldLevel.getEntities()).forEach(entity -> entity.despawnFrom(this));
 
@@ -6736,7 +6746,9 @@ public class Player extends EntityHuman implements CommandSender, ChunkLoader, I
             }
             synchronized (playerChunkManager) {
                 playerChunkManager.getUsedChunks().clear();
+                playerChunkManager.handleLevelChange(oldLevel);
             }
+            oldLevel.cancelChunkRequests(this);
 
             level.sendTime(this);
 

@@ -222,16 +222,34 @@ public class FakeInventory extends BaseInventory implements InputInventory {
                 handler.handle(this, sourceSlot, sourItem, Item.AIR, event);
             } else if (destination != null) {
                 ContainerEnumName destinationSlotType = destination.getFullContainerName().getContainerName();
-                Integer dynamicDst = source.getFullContainerName().getDynamicID();
+                Integer dynamicDst = destination.getFullContainerName().getDynamicID();
                 Inventory destinationI = NetworkMapping.getInventory(event.getPlayer(), destinationSlotType, dynamicDst);
                 int destinationSlot = destinationI.fromNetworkSlot(destination.getSlot());
                 Item destItem = destinationI.getItem(destinationSlot);
                 if (destinationI.equals(this)) {
                     ItemHandler handler = this.handlers.getOrDefault(destinationSlot, this.defaultItemHandler);
-                    handler.handle(this, destinationSlot, destItem, sourItem, event);
+                    handler.handle(this, destinationSlot, destItem, incoming(action, sourItem), event);
                 }
             }
         }
+    }
+
+    /**
+     * What is actually arriving in the slot, which is not the same as what the source slot holds: a right click
+     * places one item off a stack of sixty-four. Handing the handler the whole stack made every count-based rule
+     * read the cursor instead of the move - a single Finder placed off a stack of two looked like two Finders.
+     */
+    private static Item incoming(ItemStackRequestAction action, Item sourceItem) {
+        if (!(action instanceof TransferItemStackRequestAction transfer) || sourceItem.isNull()) {
+            return sourceItem;
+        }
+        int amount = transfer.getAmount();
+        if (amount <= 0 || amount >= sourceItem.getCount()) {
+            return sourceItem;
+        }
+        Item moved = sourceItem.clone();
+        moved.setCount(amount);
+        return moved;
     }
 
     @Override

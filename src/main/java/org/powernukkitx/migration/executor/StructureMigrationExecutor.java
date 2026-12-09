@@ -48,7 +48,13 @@ public final class StructureMigrationExecutor {
         for (Path worldPath : worlds) {
             if (!LevelDBProvider.isValid(worldPath.toString())) continue;
 
-            LevelDBStorage storage = new LevelDBStorage(1, worldPath.toString());
+            LevelDBStorage storage;
+            try {
+                storage = new LevelDBStorage(1, worldPath.toString());
+            } catch (IOException | RuntimeException e) {
+                log.error("[Structure Migration] Skipping world {}: its LevelDB database could not be opened", worldPath, e);
+                continue;
+            }
             try {
                 migrateLevelDBStructures(structurePath, storage);
             } finally {

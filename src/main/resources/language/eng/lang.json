@@ -165,6 +165,7 @@
   "pnx.settings.chunk.chunkiothreads": "Threads that load chunks from disk for players. 0 picks a value from the CPU count",
   "pnx.settings.chunk.maxchunkloadsperplayertick": "Maximum number of chunk loads a single player may start per tick. Keeps players joining at once from flooding the disk and the loader threads. 0 or less removes the limit",
   "pnx.settings.chunk.saveGenerated": "If enabled, every new generated chunk will be saved. Improves performance but world sizes will grow faster.",
+  "pnx.settings.chunk.subchunkrequests": "If enabled, clients that support it receive chunks through sub-chunk requests instead of full chunks",
   "pnx.settings.chunk.disableblockticking": "List for ticking disabled blocks. Example: minecraft:lava",
   "pnx.settings.network.queryplugins": "Whether the query protocol displays plugin information",
   "pnx.settings.network.compressionlevel": "Compression level of the compression algorithm used by the server",

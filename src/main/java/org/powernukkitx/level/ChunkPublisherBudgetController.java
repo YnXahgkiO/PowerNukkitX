@@ -283,8 +283,8 @@ public final class ChunkPublisherBudgetController {
 
         double cpuFactor = 1d;
         final double cpuLoad = sampledProcessCpuLoad;
-        if (cpuLoad >= 0d) {
-            cpuFactor = pressureFactor(clamp(cpuLoad, 0d, 1d), 0.70d, 0.95d, 0.20d);
+        if (cpuLoad >= 0d && tickUsage >= 0.65d) {
+            cpuFactor = pressureFactor(clamp(cpuLoad, 0d, 1d), 0.85d, 0.98d, 0.50d);
         }
 
         return Math.min(Math.min(tpsFactor, tickFactor), cpuFactor);

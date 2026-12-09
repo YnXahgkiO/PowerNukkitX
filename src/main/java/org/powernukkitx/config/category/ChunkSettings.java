@@ -32,6 +32,8 @@ public class ChunkSettings extends OkaeriConfig {
     int maxChunkLoadsPerPlayerTick = 32;
     @Comment("pnx.settings.chunk.saveGenerated")
     boolean saveGenerated = true;
+    @Comment("pnx.settings.chunk.subchunkrequests")
+    boolean subChunkRequests = false;
     @Comment("pnx.settings.chunk.disableblockticking")
     ArrayList<String> disableBlockTicking = new ArrayList<>();
 }

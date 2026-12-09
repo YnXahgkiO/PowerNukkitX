@@ -6154,6 +6154,13 @@ public class Level implements Metadatable, LiquidUpdateAccess {
                 levelProvider.isChunkLoaded(hash - (1L << 32));
     }
 
+    public boolean usesSubChunkRequests(Player player) {
+        return this.server.getSettings().chunkSettings().subChunkRequests()
+                && this.getProvider() instanceof LevelDBProvider
+                && player.getClientChainData() != null
+                && player.getClientChainData().isCompatibleWithClientSideChunkGen();
+    }
+
     public boolean isChunkGenerated(int x, int z) {
         IChunk chunk = this.getChunk(x, z);
         return chunk != null && chunk.getFinalizationState() != ChunkFinalizationState.NEEDS_INSTATICKING;
@@ -6239,6 +6246,18 @@ public class Level implements Metadatable, LiquidUpdateAccess {
         }
     }
 
+    public void cancelChunkRequests(Player player) {
+        final int loaderId = player.getLoaderId();
+        synchronized (this.chunkSendQueue) {
+            for (Int2ObjectNonBlockingMap<ChunkSendRequest> requests : this.chunkSendQueue.values()) {
+                final ChunkSendRequest removed = requests.remove(loaderId);
+                if (removed != null && removed.cacheTransferBatch() != null) {
+                    removed.cacheTransferBatch().complete();
+                }
+            }
+        }
+    }
+
     private boolean isCurrentChunkSendRequest(long index, ChunkSendRequest request) {
         synchronized (this.chunkSendQueue) {
             final Int2ObjectNonBlockingMap<ChunkSendRequest> requests = this.chunkSendQueue.get(index);
@@ -6295,10 +6314,7 @@ public class Level implements Metadatable, LiquidUpdateAccess {
         boolean closeCacheTransfer = false;
 
         try {
-            final boolean useSubChunkRequestSystem =
-                    this.requireProvider() instanceof LevelDBProvider &&
-                    player.getClientChainData() != null &&
-                    player.getClientChainData().isCompatibleWithClientSideChunkGen();
+            final boolean useSubChunkRequestSystem = this.usesSubChunkRequests(player);
 
             final LevelChunkPacket levelChunkPacket = new LevelChunkPacket();
             levelChunkPacket.setChunkX(x);
@@ -6456,10 +6472,7 @@ public class Level implements Metadatable, LiquidUpdateAccess {
                                     completeChunkSendRequest(index, request);
                                     continue;
                                 }
-                                final boolean useSubChunkRequestSystem =
-                                        this.requireProvider() instanceof LevelDBProvider &&
-                                        player.getClientChainData() != null &&
-                                        player.getClientChainData().isCompatibleWithClientSideChunkGen();
+                                final boolean useSubChunkRequestSystem = this.usesSubChunkRequests(player);
 
                                 final LevelChunkPacket levelChunkPacket;
                                 levelChunkPacket = new LevelChunkPacket();

@@ -25,6 +25,7 @@ public final class LevelDBMigrationVersionStore {
     private static final String ROOT = "migrationVersions";
     private static final String MIGRATION_SIGNATURE_KEY = "migrationSignature";
     private static final String DIMENSION_MIGRATION_SIGNATURE_KEY_PREFIX = "migrationSignatureDimension_";
+    public static final String CHUNK_RESCAN_SIGNATURE_KEY = "chunkRescanSignature";
     private static final byte[] GLOBAL_STORAGE_VERSION_KEY = LevelDBKeyUtil.PNX_EXTRA_DATA.getGlobalKey();
     private static final byte[] WORLD_STORAGE_VERSION_KEY = "\0pnx_migration:world_storage:storage_version".getBytes(StandardCharsets.UTF_8);
     private static final List<MigrationFormat> CHUNK_FORMATS = List.of(
@@ -75,6 +76,7 @@ public final class LevelDBMigrationVersionStore {
             for (int dimensionId : dimensionIds.stream().sorted().toList()) {
                 globalMarker.putString(DIMENSION_MIGRATION_SIGNATURE_KEY_PREFIX + dimensionId, dimensionSignature);
             }
+            globalMarker.putString(CHUNK_RESCAN_SIGNATURE_KEY, dimensionSignature);
             globalMarker.putString(MIGRATION_SIGNATURE_KEY, getWorldMigrationSignature());
 
             MigrationVersion worldStorageVersion = MigrationSteps.getLatestVersion(MigrationFormat.WORLD_STORAGE);
@@ -127,6 +129,10 @@ public final class LevelDBMigrationVersionStore {
     /**
      * Stores the migrated version for a chunk format.
      */
+    public static void clearCurrentVersions(CompoundTag extraData) {
+        extraData.remove(ROOT);
+    }
+
     public static void putCurrentVersion(CompoundTag extraData, MigrationFormat format, MigrationVersion version) throws IOException {
         requireChunkFormat(format);
         if (version == null) return;

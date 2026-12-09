@@ -43,12 +43,27 @@ public class SubChunkRequestHandler implements PacketHandler<SubChunkRequestPack
     public void handle(SubChunkRequestPacket packet, PlayerSessionHolder holder, Server server) {
         final Player player = holder.getPlayer();
 
-        if (player == null || holder.getState() != SessionState.CHUNKS) return;
+        if (player == null || !acceptsRequests(holder)) return;
 
+        dispatch(packet, holder, server, player, 3);
+    }
+
+    private static boolean acceptsRequests(PlayerSessionHolder holder) {
+        final SessionState state = holder.getState();
+        return state == SessionState.CHUNKS || state == SessionState.BEFORE_SPAWN;
+    }
+
+    private void dispatch(SubChunkRequestPacket packet, PlayerSessionHolder holder, Server server, Player player, int attempts) {
         final Level level = player.getLevel();
 
         if (server.isLevelThreadMode()) {
-            level.getScheduler().scheduleTask(() -> handleOnLevelOwner(packet, holder, player, level));
+            level.getScheduler().scheduleTask(() -> {
+                if (player.getLevel() != level && attempts > 0 && holder.getPlayer() == player && player.isConnected()) {
+                    dispatch(packet, holder, server, player, attempts - 1);
+                    return;
+                }
+                handleOnLevelOwner(packet, holder, player, level);
+            });
             return;
         }
 
@@ -62,7 +77,7 @@ public class SubChunkRequestHandler implements PacketHandler<SubChunkRequestPack
             Level level
     ) {
         if (holder.isDisconnected()
-                || holder.getState() != SessionState.CHUNKS
+                || !acceptsRequests(holder)
                 || holder.getPlayer() != player
                 || !player.isConnected()
                 || player.getLevel() != level) {

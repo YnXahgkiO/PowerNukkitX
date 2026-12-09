@@ -133,13 +133,16 @@ public class LevelDBChunkSerializer {
         }
 
         builder.finalizationState(decodeFinalizationState(finalized));
-        deserializeHeightAndBiome(db, builder);
+        List<Palette<Integer>> sparseBiomes = deserializeHeightAndBiome(db, builder);
 
         BiomeState biomeState = deserializeBiomeState(db, builder);
-        rebuildBiomeState(builder.getBiomeSections(), biomeState);
-        builder.biomeState(biomeState);
 
         deserializeBlock(db, builder);
+        if (sparseBiomes != null) {
+            applySparseBiomes(builder, sparseBiomes);
+        }
+        rebuildBiomeState(builder.getBiomeSections(), biomeState);
+        builder.biomeState(biomeState);
         deserializeBorderBlocks(db, builder);
         deserializeTileAndEntity(db, builder, pnxExtraData);
         deserializeAabbVolumes(db, builder);
@@ -426,7 +429,7 @@ public class LevelDBChunkSerializer {
 
     //read biomeAndHeight
     @SuppressWarnings("unchecked")
-    private void deserializeHeightAndBiome(DB db, IChunkBuilder builder) {
+    private List<Palette<Integer>> deserializeHeightAndBiome(DB db, IChunkBuilder builder) {
         ByteBuf heightAndBiomesBuffer = null;
         try {
             DimensionData dimensionInfo = builder.getDimensionData();
@@ -451,18 +454,46 @@ public class LevelDBChunkSerializer {
                 }
                 builder.heightMap(heights);
 
+                List<Palette<Integer>> stored = new ArrayList<>(sectionCount);
                 Palette<Integer> lastPalette = null;
-
-                for (Palette<Integer> biomePalette : biomeSections) {
-                    biomePalette.readFromStorageRuntime(heightAndBiomesBuffer, Integer::valueOf, lastPalette);
+                while (stored.size() < sectionCount && heightAndBiomesBuffer.isReadable()) {
+                    Palette<Integer> biomePalette = new Palette<>(BiomeID.PLAINS, BitArrayVersion.V0);
+                    if (lastPalette == null && isCopyLast(heightAndBiomesBuffer)) {
+                        heightAndBiomesBuffer.skipBytes(1);
+                    } else {
+                        biomePalette.readFromStorageRuntime(heightAndBiomesBuffer, Integer::valueOf, lastPalette);
+                    }
+                    stored.add(biomePalette);
                     lastPalette = biomePalette;
                 }
 
-                return;
+                if (stored.size() < sectionCount) {
+                    return stored;
+                }
+
+                for (int i = 0; i < sectionCount; i++) {
+                    stored.get(i).copyTo(biomeSections[i]);
+                }
             }
+            return null;
         } finally {
             if (heightAndBiomesBuffer != null) {
                 heightAndBiomesBuffer.release();
+            }
+        }
+    }
+
+    private static boolean isCopyLast(ByteBuf buffer) {
+        return (buffer.getUnsignedByte(buffer.readerIndex()) >> 1) == 0x7F;
+    }
+
+    private static void applySparseBiomes(IChunkBuilder builder, List<Palette<Integer>> stored) {
+        ChunkSection[] sections = builder.getSections();
+        Palette<Integer>[] biomeSections = builder.getBiomeSections();
+        int next = 0;
+        for (int i = 0; i < biomeSections.length && next < stored.size(); i++) {
+            if (sections != null && i < sections.length && sections[i] != null) {
+                stored.get(next++).copyTo(biomeSections[i]);
             }
         }
     }
