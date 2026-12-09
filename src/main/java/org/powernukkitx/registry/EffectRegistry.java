@@ -54,6 +54,7 @@ public class EffectRegistry implements IRegistry<EffectType, Effect, Class<? ext
         register0(EffectType.OOZING, EffectOozing.class);
         register0(EffectType.INFESTED, EffectInfested.class);
         register0(EffectType.RAID_OMEN, EffectRaidOmen.class);
+        register0(EffectType.FREEZING, EffectFreezing.class);
     }
 
     @Override
