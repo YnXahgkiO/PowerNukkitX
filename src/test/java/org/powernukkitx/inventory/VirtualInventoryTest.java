@@ -5,6 +5,7 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.FullContainerName;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequestSlotInfo;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DestroyAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ItemStackRequestAction;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.PlaceAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.TakeAction;
 import org.cloudburstmc.protocol.bedrock.data.payload.inventory.VirtualContainerCloseCause;
 import org.cloudburstmc.protocol.bedrock.data.payload.inventory.VirtualContainerCloseKind;
@@ -182,6 +183,21 @@ class VirtualInventoryTest {
         inventory.setDefaultItemHandler((inv, slot, oldItem, newItem, event) -> touched.add(slot));
         assertFalse(handle(inventory, new TakeAction(1, slot(2), slot(5))).isCancelled());
         assertEquals(List.of(2, 5), touched);
+    }
+
+    @Test
+    void destinationHandlerSeesOnlyTheMovedAmount() {
+        VirtualInventory inventory = new VirtualInventory(9, "menu");
+        when(player.getTopWindow()).thenReturn(Optional.of(inventory));
+        inventory.setItem(0, Item.get(Item.STICK, 0, 64), false);
+        List<Integer> counts = new ArrayList<>();
+        inventory.setItemHandler(5, (inv, slot, oldItem, newItem, event) -> counts.add(newItem.getCount()));
+
+        handle(inventory, new PlaceAction(1, slot(0), slot(5)));
+        handle(inventory, new PlaceAction(64, slot(0), slot(5)));
+
+        assertEquals(List.of(1, 64), counts);
+        assertEquals(64, inventory.getItem(0).getCount());
     }
 
     private ItemStackRequestActionEvent handle(VirtualInventory inventory, ItemStackRequestAction action) {

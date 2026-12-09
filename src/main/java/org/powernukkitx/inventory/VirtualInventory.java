@@ -7,6 +7,7 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemSt
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ConsumeAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DestroyAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DropAction;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ItemStackRequestAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.SwapAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.TransferItemStackRequestAction;
 import org.jetbrains.annotations.ApiStatus;
@@ -138,8 +139,21 @@ public class VirtualInventory extends BaseInventory {
             callHandler(source.getSlot(), sourceItem, replacement, event);
         }
         if (destination != null && isOwnSlot(destination)) {
-            callHandler(destination.getSlot(), destinationItem, sourceItem, event);
+            callHandler(destination.getSlot(), destinationItem, incoming(event.getAction(), sourceItem), event);
         }
+    }
+
+    private static Item incoming(ItemStackRequestAction action, Item sourceItem) {
+        if (!(action instanceof TransferItemStackRequestAction transfer) || sourceItem.isNull()) {
+            return sourceItem;
+        }
+        int amount = transfer.getAmount();
+        if (amount <= 0 || amount >= sourceItem.getCount()) {
+            return sourceItem;
+        }
+        Item moved = sourceItem.clone();
+        moved.setCount(amount);
+        return moved;
     }
 
     private void callHandler(int slot, Item oldItem, Item newItem, ItemStackRequestActionEvent event) {
