@@ -454,14 +454,23 @@ public class LevelDBChunkSerializer {
                 }
                 builder.heightMap(heights);
 
+                // Worlds written with a lower dimension height, or by other tools, can store fewer biome
+                // sections than the dimension has now. The missing ones (and a section cut off mid-way)
+                // repeat the last complete one, as vanilla does, instead of failing the whole chunk.
                 List<Palette<Integer>> stored = new ArrayList<>(sectionCount);
                 Palette<Integer> lastPalette = null;
                 while (stored.size() < sectionCount && heightAndBiomesBuffer.isReadable()) {
                     Palette<Integer> biomePalette = new Palette<>(BiomeID.PLAINS, BitArrayVersion.V0);
-                    if (lastPalette == null && isCopyLast(heightAndBiomesBuffer)) {
-                        heightAndBiomesBuffer.skipBytes(1);
-                    } else {
-                        biomePalette.readFromStorageRuntime(heightAndBiomesBuffer, Integer::valueOf, lastPalette);
+                    try {
+                        if (lastPalette == null && isCopyLast(heightAndBiomesBuffer)) {
+                            heightAndBiomesBuffer.skipBytes(1);
+                        } else {
+                            biomePalette.readFromStorageRuntime(heightAndBiomesBuffer, Integer::valueOf, lastPalette);
+                        }
+                    } catch (IndexOutOfBoundsException e) {
+                        log.warn("Biome data of chunk [{},{}] ends inside section {} of {}; repeating the last complete section",
+                                builder.getChunkX(), builder.getChunkZ(), stored.size(), sectionCount);
+                        break;
                     }
                     stored.add(biomePalette);
                     lastPalette = biomePalette;
@@ -490,10 +499,28 @@ public class LevelDBChunkSerializer {
     private static void applySparseBiomes(IChunkBuilder builder, List<Palette<Integer>> stored) {
         ChunkSection[] sections = builder.getSections();
         Palette<Integer>[] biomeSections = builder.getBiomeSections();
-        int next = 0;
-        for (int i = 0; i < biomeSections.length && next < stored.size(); i++) {
-            if (sections != null && i < sections.length && sections[i] != null) {
-                stored.get(next++).copyTo(biomeSections[i]);
+        int nonNullSections = 0;
+        if (sections != null) {
+            for (int i = 0; i < biomeSections.length && i < sections.length; i++) {
+                if (sections[i] != null) nonNullSections++;
+            }
+        }
+
+        if (!stored.isEmpty() && stored.size() == nonNullSections) {
+            int next = 0;
+            for (int i = 0; i < biomeSections.length && next < stored.size(); i++) {
+                if (i < sections.length && sections[i] != null) {
+                    stored.get(next++).copyTo(biomeSections[i]);
+                }
+            }
+            return;
+        }
+
+        for (int i = 0; i < biomeSections.length; i++) {
+            if (i < stored.size()) {
+                stored.get(i).copyTo(biomeSections[i]);
+            } else if (!stored.isEmpty()) {
+                stored.get(stored.size() - 1).copyTo(biomeSections[i]);
             }
         }
     }
